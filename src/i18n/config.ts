@@ -22,5 +22,8 @@ export const HTML_LANG: Record<Locale, string> = {
   ko: 'ko',
 };
 
-export const localePath = (locale: Locale): string =>
-  locale === DEFAULT_LOCALE ? '/' : `/${locale}/`;
+// Path of a language's page, including the site's base path (/ or /staging/).
+export const localePath = (locale: Locale): string => {
+  const base = import.meta.env.BASE_URL;
+  return locale === DEFAULT_LOCALE ? base : `${base}${locale}/`;
+};

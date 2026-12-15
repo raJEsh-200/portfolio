@@ -62,10 +62,10 @@
     "yourTime": "your time",
     "everyone": "Everyone is in working hours {range} (your time).",
     "most": "Most overlap: {n} of {m} in working hours {range} (your time).",
-    "none": "No hour is shared during 9 to 18 working hours.",
+    "none": "No hour is shared during {hours} working hours.",
     "nowAll": "Everyone is in working hours right now.",
     "same": "You are in IST (India Standard Time).",
-    "hint": "Hover the bars, or focus them and use the arrow keys, to compare any time of day. Bars show 9 to 18 working hours.",
+    "hint": "Hover the bars, or focus them and use the arrow keys, to compare any time of day. Bars show {hours} working hours.",
     "slider": "Compare times across time zones",
     "dayPlus": "+1 day",
     "dayMinus": "-1 day"

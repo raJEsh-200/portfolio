@@ -85,7 +85,7 @@ const c = ui(locale).clocks;
   </div>
 
   <p class="clock-note" data-note></p>
-  <p class="clock-hint">{c.hint}</p>
+  <p class="clock-hint" data-hint>{c.hint.replace('{hours}', '9 to 18')}</p>
   <p class="sr" aria-live="polite" data-status></p>
   <div class="sheet-scrim" data-sheet-scrim data-open="false"></div>
 </section>
@@ -116,6 +116,7 @@ const c = ui(locale).clocks;
     const scrubEl = must<HTMLElement>(root, '[data-scrub]');
     const tipEl = must<HTMLElement>(root, '[data-tip]');
     const noteEl = must<HTMLElement>(root, '[data-note]');
+    const hintEl = must<HTMLElement>(root, '[data-hint]');
     const statusEl = must<HTMLElement>(root, '[data-status]');
     const h12Btn = must<HTMLButtonElement>(root, '[data-h12]');
     const addBtn = must<HTMLButtonElement>(root, '[data-add]');
@@ -284,6 +285,14 @@ const c = ui(locale).clocks;
       if (!h12) return `${String(h).padStart(2, '0')}:${m}`;
       return `${h % 12 || 12}:${m} ${h < 12 ? 'AM' : 'PM'}`;
     }
+    // Working hours as text, following the 12/24-hour setting ("9 to 18" or "9 AM to 6 PM").
+    function hoursText(): string {
+      const hour = (min: number) => {
+        const h = Math.floor(min / 60);
+        return h12 ? `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}` : String(h);
+      };
+      return `${hour(WORK_START)} to ${hour(WORK_END)}`;
+    }
     function statusOf(zoneMin: number): { cls: string; text: string } {
       if (zoneMin >= WORK_START && zoneMin < WORK_END) return { cls: 'working', text: L.working ?? '' };
       if (zoneMin >= 1320 || zoneMin < 420) return { cls: 'asleep', text: L.asleep ?? '' };
@@ -401,9 +410,10 @@ const c = ui(locale).clocks;
       if (total === 1) message = L.same ?? '';
       else if (best === total) message = (L.everyone ?? '').replace('{range}', rangeText(bestRuns));
       else if (best >= 2) message = (L.most ?? '').replace('{n}', String(best)).replace('{m}', String(total)).replace('{range}', rangeText(bestRuns));
-      else message = L.none ?? '';
+      else message = (L.none ?? '').replace('{hours}', hoursText());
       if (total > 1 && coverage[nowMin] === total) message = `${L.nowAll} ${message}`;
       noteEl.textContent = message;
+      hintEl.textContent = (L.hint ?? '').replace('{hours}', hoursText());
 
       h12Btn.setAttribute('aria-pressed', String(h12));
       const full = extras.length >= MAX_EXTRA;

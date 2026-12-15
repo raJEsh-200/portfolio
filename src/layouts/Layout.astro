@@ -3,6 +3,7 @@ import '@fontsource-variable/figtree';
 import '@fontsource-variable/space-grotesk';
 import '../styles/global.css';
 import { ENABLED_LOCALES, HTML_LANG, localePath, type Locale } from '../i18n/config';
+import { IS_PRODUCTION, withBase } from '../lib/env';
 
 interface Props {
   locale: Locale;
@@ -24,7 +25,8 @@ const ld = JSON.stringify(jsonLd).replace(/</g, '\\u003c');
     <title>{title}</title>
     <meta name="description" content={description} />
     <link rel="canonical" href={canonical} />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/svg+xml" href={withBase('favicon.svg')} />
+    {!IS_PRODUCTION && <meta name="robots" content="noindex, nofollow" />}
     {ENABLED_LOCALES.length > 1 &&
       ENABLED_LOCALES.map((l) => (
         <link rel="alternate" hreflang={HTML_LANG[l]} href={new URL(localePath(l), site).href} />
