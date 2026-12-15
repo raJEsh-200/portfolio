@@ -1,0 +1,50 @@
+---
+import '@fontsource-variable/figtree';
+import '@fontsource-variable/space-grotesk';
+import '../styles/global.css';
+import { ENABLED_LOCALES, HTML_LANG, localePath, type Locale } from '../i18n/config';
+
+interface Props {
+  locale: Locale;
+  title: string;
+  description: string;
+  jsonLd: Record<string, unknown>;
+}
+const { locale, title, description, jsonLd } = Astro.props;
+const site = Astro.site ?? new URL('http://localhost:4321');
+const canonical = new URL(localePath(locale), site).href;
+const ld = JSON.stringify(jsonLd).replace(/</g, '\\u003c');
+---
+
+<!doctype html>
+<html lang={HTML_LANG[locale]}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={canonical} />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    {ENABLED_LOCALES.length > 1 &&
+      ENABLED_LOCALES.map((l) => (
+        <link rel="alternate" hreflang={HTML_LANG[l]} href={new URL(localePath(l), site).href} />
+      ))}
+    <meta property="og:type" content="profile" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <meta name="twitter:card" content="summary" />
+    <meta name="theme-color" content="#0c241d" />
+    <script type="application/ld+json" set:html={ld} />
+    <!-- Apply a saved theme before first paint so the page does not flash. -->
+    <script is:inline>
+      try {
+        var t = localStorage.getItem('theme');
+        if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <slot />
+  </body>
+</html>

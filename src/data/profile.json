@@ -1,0 +1,39 @@
+{
+  "name": "Rajesh Ghosh",
+  "initials": "RG",
+  "headline": { "en": "I study how AI chips talk to each other." },
+  "subline": {
+    "en": "PhD student at IIT Hyderabad, working on interconnects for chiplet-based AI accelerators. Previously a software engineer."
+  },
+  "tags": [
+    { "en": "IIT Hyderabad" },
+    { "en": "Systems for AI/ML" }
+  ],
+  "about": [
+    {
+      "en": "I am a PhD student in Computer Science and Engineering at IIT Hyderabad. My research is on interconnects and system architectures for chiplet-based, multi-accelerator AI systems, from cloud-scale platforms to resource-constrained edge devices."
+    },
+    {
+      "en": "I am interested in architectural modeling, system-level simulation and workload-driven evaluation, and in hardware and software co-design that improves scalability, latency and energy efficiency."
+    },
+    {
+      "en": "Before my PhD I worked for more than three years as a full-stack software engineer, across React and Vue front ends, Node.js and Python back ends, and AWS infrastructure."
+    }
+  ],
+  "research": [
+    {
+      "title": { "en": "Chiplet interconnects" },
+      "text": { "en": "Connecting chiplets under performance, energy and cost limits." }
+    },
+    {
+      "title": { "en": "Multi-accelerator system architecture" },
+      "text": { "en": "Scalable designs for AI systems, from the cloud to the edge." }
+    },
+    {
+      "title": { "en": "Hardware and software co-design" },
+      "text": { "en": "Communication mechanisms and protocols driven by real workloads." }
+    }
+  ],
+  "contactIntro": { "en": "Open to research discussions and collaborations." },
+  "photo": "images/profile_img.png"
+}

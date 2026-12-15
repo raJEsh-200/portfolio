@@ -1,0 +1,13 @@
+---
+// Other languages live at /zh/, /ja/ and /ko/. A language gets a page only when
+// it is listed in ENABLED_LOCALES (src/i18n/config.ts).
+import Page from '../../components/Page.astro';
+import { DEFAULT_LOCALE, ENABLED_LOCALES, type Locale } from '../../i18n/config';
+
+export function getStaticPaths() {
+  return ENABLED_LOCALES.filter((l) => l !== DEFAULT_LOCALE).map((lang) => ({ params: { lang } }));
+}
+const { lang } = Astro.params;
+---
+
+<Page locale={lang as Locale} />
