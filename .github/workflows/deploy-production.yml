@@ -1,0 +1,36 @@
+name: Deploy production
+
+# Automatic: every push to main (that is, every merged staging -> main PR, or hotfix).
+#            The publish step waits for approval if the "production" environment has required reviewers.
+# Manual:    Actions > Deploy production > Run workflow. Use this for a ROLLBACK: choose
+#            "Use workflow from: main" and put an earlier release tag (prod-...) in "ref".
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Release tag, branch or commit to deploy. Leave empty for the latest main. For a rollback use an earlier tag, e.g. prod-20261214-101500-abc1234"
+        required: false
+        default: ''
+      reason:
+        description: Why (recommended for rollbacks; shown in the run summary)
+        required: false
+        default: ''
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  deploy:
+    name: Production
+    uses: ./.github/workflows/_deploy.yml
+    with:
+      environment: production
+      ref: ${{ inputs.ref || '' }}
+      reason: ${{ inputs.reason || '' }}
+    secrets: inherit

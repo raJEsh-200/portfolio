@@ -1,0 +1,107 @@
+name: CI
+
+# Runs on every pull request into the three long-lived branches, and after every merge into development.
+on:
+  pull_request:
+    branches: [development, staging, main]
+  push:
+    branches: [development]
+
+concurrency:
+  group: ci-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # Enforces the flow: feature -> development -> staging -> main.
+  branch-flow:
+    name: Branch flow
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check that this pull request follows the branching rules
+        env:
+          BASE: ${{ github.base_ref }}
+          HEAD: ${{ github.head_ref }}
+        run: |
+          set -euo pipefail
+          feature_re='^(feature|fix|chore|docs|refactor|test|ci|perf)/[A-Za-z0-9._/-]+$'
+          allowed=""
+          ok=false
+          case "$BASE" in
+            development)
+              allowed="feature/*, fix/*, chore/*, docs/*, refactor/*, test/*, ci/*, perf/*, dependabot/*, or main/staging (sync PRs)"
+              if [[ "$HEAD" =~ $feature_re || "$HEAD" == dependabot/* || "$HEAD" == main || "$HEAD" == staging ]]; then ok=true; fi
+              ;;
+            staging)
+              allowed="development (release), or main (sync PR)"
+              if [[ "$HEAD" == development || "$HEAD" == main ]]; then ok=true; fi
+              ;;
+            main)
+              allowed="staging (release), or hotfix/* (urgent fix)"
+              if [[ "$HEAD" == staging || "$HEAD" =~ ^hotfix/[A-Za-z0-9._/-]+$ ]]; then ok=true; fi
+              ;;
+          esac
+          if [ "$ok" != "true" ]; then
+            echo "::error title=Branch flow::'$HEAD' cannot be merged into '$BASE'. Allowed sources for '$BASE': $allowed."
+            echo "Flow: feature branch -> development -> staging -> main (see docs/DEPLOYMENT.md)."
+            exit 1
+          fi
+          echo "OK: '$HEAD' -> '$BASE'"
+
+  quality:
+    name: Quality checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Type check and content validation
+        run: npm run check
+      # The same code is built the three ways it will be deployed, so base-path
+      # and environment mistakes are caught before a merge, not after.
+      - name: Build and verify (development)
+        env:
+          PUBLIC_SITE_ENV: development
+          SITE_URL: https://example.github.io
+          SITE_BASE: /
+        run: npm run build:ci && npm run verify
+      - name: Build and verify (staging, served from /staging/)
+        env:
+          PUBLIC_SITE_ENV: staging
+          SITE_URL: https://example.github.io
+          SITE_BASE: /staging/
+        run: npm run build:ci && npm run verify
+      - name: Build and verify (production)
+        env:
+          PUBLIC_SITE_ENV: production
+          SITE_URL: https://example.github.io
+          SITE_BASE: /
+          PUBLIC_CONTACT_EMAIL: ${{ vars.PUBLIC_CONTACT_EMAIL }}
+        run: npm run build:ci && npm run verify
+      - name: Launch readiness (informational)
+        env:
+          PUBLIC_CONTACT_EMAIL: ${{ vars.PUBLIC_CONTACT_EMAIL }}
+        run: npm run launch-check || true
+
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high

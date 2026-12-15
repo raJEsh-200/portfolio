@@ -1,0 +1,34 @@
+name: Deploy staging
+
+# Automatic: every push to the staging branch (that is, every merged development -> staging PR).
+# Manual: Actions > Deploy staging > Run workflow, to redeploy the staging branch or a chosen ref.
+on:
+  push:
+    branches: [staging]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit to deploy (leave empty for the latest staging branch commit)
+        required: false
+        default: ''
+      reason:
+        description: Why (optional, shown in the run summary)
+        required: false
+        default: ''
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  deploy:
+    name: Staging
+    uses: ./.github/workflows/_deploy.yml
+    with:
+      environment: staging
+      ref: ${{ inputs.ref || '' }}
+      reason: ${{ inputs.reason || '' }}
+    secrets: inherit
