@@ -1,0 +1,4 @@
+[
+  { "group": { "en": "Languages" }, "items": ["C", "C++", "Python", "JavaScript", "TypeScript"] },
+  { "group": { "en": "Web and cloud" }, "items": ["React", "Vue", "Node.js", "Express", "Django", "GraphQL", "REST", "AWS", "Docker", "Terraform"] }
+]

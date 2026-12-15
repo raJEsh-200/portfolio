@@ -1,0 +1,20 @@
+[
+  {
+    "degree": { "en": "PhD, Computer Science and Engineering" },
+    "institute": "IIT Hyderabad",
+    "start": "2026",
+    "end": null
+  },
+  {
+    "degree": { "en": "Master of Computer Applications (MCA), Computer Science and Technology" },
+    "institute": "University of North Bengal",
+    "start": "2021",
+    "end": "2023"
+  },
+  {
+    "degree": { "en": "Bachelor of Computer Applications (BCA)" },
+    "institute": "The University of Burdwan",
+    "start": "2018",
+    "end": "2021"
+  }
+]

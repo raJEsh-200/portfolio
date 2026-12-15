@@ -1,0 +1,186 @@
+name: Reusable deploy
+
+# Called by deploy-staging.yml and deploy-production.yml. Do not run directly.
+#   build   : checks, builds and verifies the site (no write access)
+#   publish : waits for the environment's approval rules, publishes that exact build
+#             to the gh-pages branch, confirms it is live, and records the release
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: staging or production
+        required: true
+        type: string
+      ref:
+        description: Branch, tag or commit to deploy. Empty means the commit that triggered the workflow.
+        required: false
+        type: string
+        default: ''
+      reason:
+        description: Why this deploy is happening (shown in the run summary; useful for rollbacks).
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ inputs.environment }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      sha: ${{ steps.meta.outputs.sha }}
+      short_sha: ${{ steps.meta.outputs.short_sha }}
+      page_url: ${{ steps.meta.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+
+      - name: Work out what is being deployed and where
+        id: meta
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          set -euo pipefail
+          case "$ENVIRONMENT" in staging|production) ;; *) echo "::error::environment must be staging or production"; exit 1 ;; esac
+          SHA="$(git rev-parse HEAD)"
+          OWNER="${GITHUB_REPOSITORY_OWNER,,}"
+          REPO="${GITHUB_REPOSITORY#*/}"
+          SITE_URL="https://${OWNER}.github.io"
+          # <user>.github.io repositories are served from the domain root; others from /<repo>/.
+          if [ "${REPO,,}" = "${OWNER}.github.io" ]; then ROOT_BASE="/"; else ROOT_BASE="/${REPO}/"; fi
+          if [ "$ENVIRONMENT" = "staging" ]; then BASE="${ROOT_BASE}staging/"; else BASE="$ROOT_BASE"; fi
+          {
+            echo "sha=$SHA"
+            echo "short_sha=${SHA:0:7}"
+            echo "site_url=$SITE_URL"
+            echo "base=$BASE"
+            echo "page_url=${SITE_URL}${BASE}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Deploying ${SHA:0:7} to $ENVIRONMENT at ${SITE_URL}${BASE}"
+
+      - name: Production only accepts commits that are already on main
+        if: inputs.environment == 'production'
+        run: |
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error title=Not on main::Commit $(git rev-parse --short HEAD) is not part of main. Production only deploys reviewed code."
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Type check and content validation
+        run: npm run check
+
+      - name: Build
+        env:
+          PUBLIC_SITE_ENV: ${{ inputs.environment }}
+          SITE_URL: ${{ steps.meta.outputs.site_url }}
+          SITE_BASE: ${{ steps.meta.outputs.base }}
+          PUBLIC_CONTACT_EMAIL: ${{ vars.PUBLIC_CONTACT_EMAIL }}
+          DEPLOY_SHA: ${{ steps.meta.outputs.sha }}
+          DEPLOY_REF: ${{ inputs.ref || github.ref_name }}
+        run: npm run build:ci
+
+      - name: Verify the build
+        env:
+          PUBLIC_SITE_ENV: ${{ inputs.environment }}
+          SITE_URL: ${{ steps.meta.outputs.site_url }}
+          SITE_BASE: ${{ steps.meta.outputs.base }}
+        run: npm run verify
+
+      - name: Launch gate (production needs a CV and a contact link)
+        if: inputs.environment == 'production'
+        env:
+          PUBLIC_CONTACT_EMAIL: ${{ vars.PUBLIC_CONTACT_EMAIL }}
+        run: npm run launch-check --if-present
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site-${{ inputs.environment }}
+          path: dist
+          retention-days: 30
+          if-no-files-found: error
+
+  publish:
+    name: Publish (${{ inputs.environment }})
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ needs.build.outputs.page_url }}
+    permissions:
+      contents: write
+    # Staging and production share one gh-pages branch, so publishes take turns.
+    concurrency:
+      group: pages-publish
+      cancel-in-progress: false
+    env:
+      ENVIRONMENT: ${{ inputs.environment }}
+      SHA: ${{ needs.build.outputs.sha }}
+      SHORT_SHA: ${{ needs.build.outputs.short_sha }}
+      PAGE_URL: ${{ needs.build.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: site-${{ inputs.environment }}
+          path: dist
+
+      - name: Publish to the gh-pages branch
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEPLOY_MESSAGE: "deploy ${{ inputs.environment }} ${{ needs.build.outputs.short_sha }} (run ${{ github.run_number }})"
+        run: bash scripts/publish-to-pages-branch.sh "$ENVIRONMENT" dist
+
+      - name: Wait until this version is live
+        run: |
+          set -u
+          for attempt in $(seq 1 40); do
+            live="$(curl -fsSL --max-time 15 "${PAGE_URL}version.json?cb=$(date +%s)" 2>/dev/null | jq -r '.sha // empty' 2>/dev/null || true)"
+            if [ "$live" = "$SHA" ]; then
+              echo "Live: ${PAGE_URL} is serving ${SHORT_SHA}."
+              exit 0
+            fi
+            echo "Attempt $attempt: live version is '${live:-nothing yet}', waiting for ${SHORT_SHA}..."
+            sleep 15
+          done
+          echo "::error title=Not live yet::${PAGE_URL}version.json did not report ${SHORT_SHA} within 10 minutes."
+          echo "Check Settings > Pages: Source must be 'Deploy from a branch', branch gh-pages, folder / (root). See docs/DEPLOYMENT.md."
+          exit 1
+
+      - name: Tag the production release
+        if: inputs.environment == 'production'
+        id: tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="prod-$(date -u +%Y%m%d-%H%M%S)-${SHORT_SHA}"
+          gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f "ref=refs/tags/${TAG}" -f "sha=${SHA}" >/dev/null
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Summary
+        env:
+          REASON: ${{ inputs.reason }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          {
+            echo "### Deployed to ${ENVIRONMENT}"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Site | ${PAGE_URL} |"
+            echo "| Commit | \`${SHA}\` |"
+            [ -n "${TAG:-}" ] && echo "| Release tag | \`${TAG}\` |"
+            [ -n "${REASON:-}" ] && echo "| Reason | ${REASON} |"
+            echo "| Run | ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID} |"
+          } >> "$GITHUB_STEP_SUMMARY"

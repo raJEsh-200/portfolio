@@ -1,0 +1,766 @@
+---
+import { ui } from '../lib/data';
+import type { Locale } from '../i18n/config';
+
+interface Props { locale: Locale }
+const { locale } = Astro.props;
+const c = ui(locale).clocks;
+---
+
+<!-- Secondary, optional element in the footer. Hidden until its script runs, so it
+     never takes space without JavaScript. -->
+<section class="clocks" data-clocks hidden aria-labelledby="clocks-title" data-i18n={JSON.stringify(c)}>
+  <div class="clocks-head">
+    <h2 class="clocks-title" id="clocks-title">{c.title}</h2>
+    <div class="clocks-tools">
+      <button class="chip" type="button" data-h12 aria-pressed="false">{c.h12}</button>
+      <div class="tzp">
+        <button
+          class="chip chip-add"
+          type="button"
+          data-add
+          aria-haspopup="dialog"
+          aria-expanded="false"
+          aria-controls="tz-pop"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+          <span>{c.addButton}</span>
+          <span class="count" data-count></span>
+        </button>
+
+        <div class="tz-pop" id="tz-pop" role="dialog" aria-label={c.addTitle} tabindex="-1" data-pop data-open="false">
+          <div class="pop-head">
+            <strong>{c.addTitle}</strong>
+            <button class="pop-x" type="button" data-pop-close aria-label={c.close}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+            </button>
+          </div>
+          <div class="search">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
+            <input
+              type="text"
+              data-q
+              role="combobox"
+              aria-expanded="true"
+              aria-controls="tz-list"
+              aria-autocomplete="list"
+              aria-label={c.search}
+              placeholder={c.search}
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck="false"
+              enterkeyhint="done"
+            />
+          </div>
+          <div class="pop-body" data-pop-body>
+            <p class="group" data-group></p>
+            <ul class="opts" id="tz-list" role="listbox" aria-label={c.addTitle} data-list></ul>
+            <p class="empty" data-empty hidden></p>
+          </div>
+          <p class="pop-foot" data-foot></p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="clock-cards" data-cards></div>
+
+  <div
+    class="strip"
+    data-strip
+    role="slider"
+    tabindex="0"
+    aria-label={c.slider}
+    aria-valuemin="0"
+    aria-valuemax="1439"
+    aria-valuenow="0"
+  >
+    <div data-rows></div>
+    <div class="layer" data-layer>
+      <div data-ovl></div>
+      <span class="nowline" data-now></span>
+      <span class="scrub" data-scrub hidden></span>
+    </div>
+    <div class="tip" data-tip hidden></div>
+  </div>
+
+  <p class="clock-note" data-note></p>
+  <p class="clock-hint" data-hint>{c.hint.replace('{hours}', '9 to 18')}</p>
+  <p class="sr" aria-live="polite" data-status></p>
+  <div class="sheet-scrim" data-sheet-scrim data-open="false"></div>
+</section>
+
+<script>
+  type Labels = Record<string, string>;
+  interface Zone { tz: string; label: string; short: string; removable: boolean }
+  interface Calc extends Zone { delta: number; offset: number }
+  interface Entry { tz: string; city: string; sub: string; keys: string; curated: boolean }
+
+  const root = document.querySelector<HTMLElement>('[data-clocks]');
+  if (root) init(root);
+
+  function must<T extends Element>(parent: ParentNode, selector: string): T {
+    const el = parent.querySelector<T>(selector);
+    if (!el) throw new Error(`Missing ${selector}`);
+    return el;
+  }
+
+  function init(root: HTMLElement) {
+    const L: Labels = JSON.parse(root.dataset.i18n ?? '{}');
+    const cardsEl = must<HTMLElement>(root, '[data-cards]');
+    const stripEl = must<HTMLElement>(root, '[data-strip]');
+    const rowsEl = must<HTMLElement>(root, '[data-rows]');
+    const layerEl = must<HTMLElement>(root, '[data-layer]');
+    const ovlEl = must<HTMLElement>(root, '[data-ovl]');
+    const nowEl = must<HTMLElement>(root, '[data-now]');
+    const scrubEl = must<HTMLElement>(root, '[data-scrub]');
+    const tipEl = must<HTMLElement>(root, '[data-tip]');
+    const noteEl = must<HTMLElement>(root, '[data-note]');
+    const hintEl = must<HTMLElement>(root, '[data-hint]');
+    const statusEl = must<HTMLElement>(root, '[data-status]');
+    const h12Btn = must<HTMLButtonElement>(root, '[data-h12]');
+    const addBtn = must<HTMLButtonElement>(root, '[data-add]');
+    const countEl = must<HTMLElement>(root, '[data-count]');
+    const pop = must<HTMLElement>(root, '[data-pop]');
+    const popClose = must<HTMLButtonElement>(root, '[data-pop-close]');
+    const qEl = must<HTMLInputElement>(root, '[data-q]');
+    const groupEl = must<HTMLElement>(root, '[data-group]');
+    const listEl = must<HTMLElement>(root, '[data-list]');
+    const emptyEl = must<HTMLElement>(root, '[data-empty]');
+    const footEl = must<HTMLElement>(root, '[data-foot]');
+    const sheetScrim = must<HTMLElement>(root, '[data-sheet-scrim]');
+    const popBody = must<HTMLElement>(root, '[data-pop-body]');
+
+    const MAX_EXTRA = 2;
+    const WORK_START = 540;
+    const WORK_END = 1080;
+    const KEY_ZONES = 'portfolio.clock.zones';
+    const KEY_H12 = 'portfolio.clock.h12';
+    const ALIAS: Record<string, string> = {
+      'Asia/Calcutta': 'Asia/Kolkata',
+      'Asia/Katmandu': 'Asia/Kathmandu',
+      'Asia/Saigon': 'Asia/Ho_Chi_Minh',
+      'Asia/Rangoon': 'Asia/Yangon',
+    };
+    // [time zone, city, country, extra search words]
+    const CURATED: [string, string, string, string][] = [
+      ['America/New_York', 'New York', 'United States', 'EST EDT Eastern Boston Washington Pittsburgh'],
+      ['America/Chicago', 'Chicago', 'United States', 'CST CDT Central Texas Austin Illinois'],
+      ['America/Denver', 'Denver', 'United States', 'MST MDT Mountain Colorado'],
+      ['America/Los_Angeles', 'Los Angeles', 'United States', 'PST PDT Pacific California San Francisco Silicon Valley Seattle San Diego'],
+      ['America/Toronto', 'Toronto', 'Canada', 'EST EDT Ontario Waterloo'],
+      ['America/Vancouver', 'Vancouver', 'Canada', 'PST PDT British Columbia'],
+      ['America/Sao_Paulo', 'S\u00e3o Paulo', 'Brazil', 'BRT'],
+      ['Pacific/Honolulu', 'Honolulu', 'United States', 'HST Hawaii'],
+      ['Europe/London', 'London', 'United Kingdom', 'GMT BST UK England Britain Cambridge Oxford Edinburgh'],
+      ['Europe/Dublin', 'Dublin', 'Ireland', 'GMT IST'],
+      ['Europe/Paris', 'Paris', 'France', 'CET CEST Grenoble'],
+      ['Europe/Berlin', 'Berlin', 'Germany', 'CET CEST Munich Dresden Aachen'],
+      ['Europe/Zurich', 'Zurich', 'Switzerland', 'CET CEST ETH EPFL Lausanne Geneva'],
+      ['Europe/Amsterdam', 'Amsterdam', 'Netherlands', 'CET CEST Delft Eindhoven'],
+      ['Europe/Brussels', 'Brussels', 'Belgium', 'CET CEST imec Leuven'],
+      ['Europe/Madrid', 'Madrid', 'Spain', 'CET CEST Barcelona'],
+      ['Europe/Rome', 'Rome', 'Italy', 'CET CEST Milan Turin'],
+      ['Europe/Stockholm', 'Stockholm', 'Sweden', 'CET CEST'],
+      ['Europe/Helsinki', 'Helsinki', 'Finland', 'EET EEST'],
+      ['Europe/Istanbul', 'Istanbul', 'T\u00fcrkiye', 'Turkey TRT'],
+      ['Africa/Cairo', 'Cairo', 'Egypt', 'EET'],
+      ['Africa/Johannesburg', 'Johannesburg', 'South Africa', 'SAST'],
+      ['Africa/Lagos', 'Lagos', 'Nigeria', 'WAT'],
+      ['Asia/Dubai', 'Dubai', 'United Arab Emirates', 'GST UAE Abu Dhabi'],
+      ['Asia/Riyadh', 'Riyadh', 'Saudi Arabia', 'AST KAUST'],
+      ['Asia/Jerusalem', 'Jerusalem', 'Israel', 'IST Tel Aviv'],
+      ['Asia/Karachi', 'Karachi', 'Pakistan', 'PKT'],
+      ['Asia/Dhaka', 'Dhaka', 'Bangladesh', 'BST'],
+      ['Asia/Colombo', 'Colombo', 'Sri Lanka', 'IST'],
+      ['Asia/Kathmandu', 'Kathmandu', 'Nepal', 'NPT'],
+      ['Asia/Bangkok', 'Bangkok', 'Thailand', 'ICT'],
+      ['Asia/Singapore', 'Singapore', 'Singapore', 'SGT NUS NTU'],
+      ['Asia/Kuala_Lumpur', 'Kuala Lumpur', 'Malaysia', 'MYT'],
+      ['Asia/Jakarta', 'Jakarta', 'Indonesia', 'WIB'],
+      ['Asia/Shanghai', 'Shanghai', 'China', 'CST Beijing Shenzhen Tsinghua Hangzhou PRC'],
+      ['Asia/Hong_Kong', 'Hong Kong', 'Hong Kong', 'HKT HKUST'],
+      ['Asia/Taipei', 'Taipei', 'Taiwan', 'CST TSMC Hsinchu'],
+      ['Asia/Seoul', 'Seoul', 'South Korea', 'KST Korea KAIST Samsung'],
+      ['Asia/Tokyo', 'Tokyo', 'Japan', 'JST'],
+      ['Australia/Perth', 'Perth', 'Australia', 'AWST'],
+      ['Australia/Sydney', 'Sydney', 'Australia', 'AEST AEDT Melbourne Canberra'],
+      ['Pacific/Auckland', 'Auckland', 'New Zealand', 'NZST NZDT'],
+      ['UTC', 'UTC', 'Coordinated Universal Time', 'GMT Zulu'],
+      ['Etc/GMT+12', L.aoe ?? 'Anywhere on Earth', 'UTC\u221212', 'AoE deadline paper submission'],
+    ];
+    const POPULAR = [
+      'America/New_York', 'America/Los_Angeles', 'Europe/London', 'Europe/Berlin', 'Europe/Zurich', 'Asia/Tokyo',
+      'Asia/Seoul', 'Asia/Shanghai', 'Asia/Singapore', 'Australia/Sydney', 'Asia/Dubai', 'UTC', 'Etc/GMT+12',
+    ];
+    const FALLBACK_ZONES = CURATED.map((x) => x[0]);
+
+    const canon = (tz: string) => ALIAS[tz] ?? tz;
+    const mod = (n: number, m: number) => ((n % m) + m) % m;
+    const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
+    const norm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/_/g, ' ').toLowerCase();
+
+    function validTz(tz: string): boolean {
+      try {
+        new Intl.DateTimeFormat('en-US', { timeZone: tz });
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    function readJson<T>(key: string, fallback: T): T {
+      try {
+        const v = localStorage.getItem(key);
+        return v ? (JSON.parse(v) as T) : fallback;
+      } catch {
+        return fallback;
+      }
+    }
+    function save(key: string, value: unknown) {
+      try {
+        localStorage.setItem(key, JSON.stringify(value));
+      } catch {}
+    }
+
+    const fmtCache = new Map<string, Intl.DateTimeFormat>();
+    function offsetOf(tz: string, d: Date): number {
+      let f = fmtCache.get(tz);
+      if (!f) {
+        f = new Intl.DateTimeFormat('en-US', {
+          timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric',
+          hour: 'numeric', minute: 'numeric', second: 'numeric',
+        });
+        fmtCache.set(tz, f);
+      }
+      const parts = f.formatToParts(d);
+      const get = (type: string) => Number(parts.find((p) => p.type === type)?.value);
+      const asUtc = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second'));
+      return Math.round((asUtc - Math.floor(d.getTime() / 1000) * 1000) / 60000);
+    }
+    function offsetLabel(min: number): string {
+      const sign = min < 0 ? '\u2212' : '+';
+      const a = Math.abs(min);
+      const h = Math.floor(a / 60);
+      const m = a % 60;
+      return `UTC${sign}${h}${m ? ':' + String(m).padStart(2, '0') : ''}`;
+    }
+    function cityOf(tz: string): string {
+      return (canon(tz).split('/').pop() ?? tz).replace(/_/g, ' ');
+    }
+
+    // Catalogue used by the picker: curated cities first, then every other IANA zone.
+    const catalogue: Entry[] = CURATED.map(([tz, city, country, words]) => ({
+      tz, city, sub: country, curated: true, keys: norm(`${city} ${country} ${words} ${tz}`),
+    }));
+    const byTz = new Map<string, Entry>(catalogue.map((e) => [e.tz, e]));
+    (() => {
+      let ids: string[];
+      try {
+        ids = Intl.supportedValuesOf('timeZone');
+      } catch {
+        ids = FALLBACK_ZONES;
+      }
+      ids.forEach((id) => {
+        if (!id.includes('/') || id.startsWith('Etc/') || id in ALIAS || byTz.has(id) || !validTz(id)) return;
+        const city = cityOf(id);
+        const entry: Entry = { tz: id, city, sub: id.split('/')[0] ?? '', curated: false, keys: norm(`${city} ${id}`) };
+        catalogue.push(entry);
+        byTz.set(id, entry);
+      });
+    })();
+    const entryFor = (tz: string): Entry =>
+      byTz.get(tz) ?? { tz, city: cityOf(tz), sub: '', curated: false, keys: norm(cityOf(tz)) };
+
+    const yourTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    let extras = readJson<string[]>(KEY_ZONES, []).filter(validTz).slice(0, MAX_EXTRA);
+    let h12 = readJson<boolean>(KEY_H12, false);
+    let scrub: number | null = null;
+    let calc: Calc[] = [];
+    let coverage: number[] = [];
+    let best = 0;
+
+    function fmtMin(min: number): string {
+      const h = Math.floor(min / 60) % 24;
+      const m = String(min % 60).padStart(2, '0');
+      if (!h12) return `${String(h).padStart(2, '0')}:${m}`;
+      return `${h % 12 || 12}:${m} ${h < 12 ? 'AM' : 'PM'}`;
+    }
+    // Working hours as text, following the 12/24-hour setting ("9 to 18" or "9 AM to 6 PM").
+    function hoursText(): string {
+      const hour = (min: number) => {
+        const h = Math.floor(min / 60);
+        return h12 ? `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}` : String(h);
+      };
+      return `${hour(WORK_START)} to ${hour(WORK_END)}`;
+    }
+    function statusOf(zoneMin: number): { cls: string; text: string } {
+      if (zoneMin >= WORK_START && zoneMin < WORK_END) return { cls: 'working', text: L.working ?? '' };
+      if (zoneMin >= 1320 || zoneMin < 420) return { cls: 'asleep', text: L.asleep ?? '' };
+      return { cls: 'outside', text: L.outside ?? '' };
+    }
+    function runs(on: (m: number) => boolean): [number, number][] {
+      const out: [number, number][] = [];
+      let start = -1;
+      for (let m = 0; m <= 1440; m++) {
+        const active = m < 1440 && on(m);
+        if (active && start < 0) start = m;
+        if (!active && start >= 0) {
+          out.push([start, m]);
+          start = -1;
+        }
+      }
+      return out;
+    }
+    function rangeText(rs: [number, number][]): string {
+      const list = rs.map((r) => [...r] as [number, number]);
+      if (list.length > 1) {
+        const first = list[0];
+        const last = list[list.length - 1];
+        if (first && last && first[0] === 0 && last[1] === 1440) {
+          list.pop();
+          first[0] = last[0];
+        }
+      }
+      return list.map((r) => `${fmtMin(r[0])}\u2013${fmtMin(r[1] % 1440)}`).join(', ');
+    }
+
+    function zones(): Zone[] {
+      const youIsIst = canon(yourTz) === 'Asia/Kolkata';
+      const list: Zone[] = [
+        {
+          tz: yourTz,
+          label: `${L.you} \u00b7 ${youIsIst ? L.ist : cityOf(yourTz)}`,
+          short: L.you ?? 'You',
+          removable: false,
+        },
+      ];
+      if (!youIsIst) list.push({ tz: 'Asia/Kolkata', label: L.istLong ?? 'IST', short: L.ist ?? 'IST', removable: false });
+      extras.forEach((tz) => {
+        if (list.some((z) => canon(z.tz) === canon(tz))) return;
+        const e = entryFor(tz);
+        list.push({ tz, label: e.sub && e.curated ? `${e.city} \u00b7 ${e.sub}` : e.city, short: e.city, removable: true });
+      });
+      return list;
+    }
+
+    function render() {
+      const now = new Date();
+      const offYou = offsetOf(yourTz, now);
+      const nowMin = now.getHours() * 60 + now.getMinutes();
+      calc = zones().map((z) => {
+        const offset = offsetOf(z.tz, now);
+        return { ...z, offset, delta: offset - offYou };
+      });
+      const total = calc.length;
+
+      coverage = Array.from({ length: 1440 }, (_, m) =>
+        calc.reduce((n, z) => {
+          const zm = mod(m + z.delta, 1440);
+          return n + (zm >= WORK_START && zm < WORK_END ? 1 : 0);
+        }, 0),
+      );
+      best = Math.max(...coverage);
+
+      cardsEl.innerHTML = calc
+        .map((z, i) => {
+          const raw = nowMin + z.delta;
+          const zm = mod(raw, 1440);
+          const day = Math.floor(raw / 1440);
+          const dayText = day < 0 ? L.yesterday : day > 0 ? L.tomorrow : L.today;
+          const st = statusOf(zm);
+          const full = new Intl.DateTimeFormat([], { dateStyle: 'full', timeStyle: 'short', timeZone: z.tz }).format(now);
+          const rm = z.removable
+            ? `<button class="rm" type="button" data-rm="${esc(z.tz)}" aria-label="${esc((L.remove ?? '').replace('{zone}', z.short))}">\u00d7</button>`
+            : '';
+          return `<div class="ccard" data-i="${i}" title="${esc(`${full} \u00b7 ${z.tz}`)}">${rm}
+            <p class="lbl">${esc(z.label)}</p>
+            <p class="time">${fmtMin(zm)}</p>
+            <p class="sub">${offsetLabel(z.offset)} \u00b7 ${esc(dayText ?? '')}</p>
+            <p class="stat"><span class="dot ${st.cls}" aria-hidden="true"></span>${esc(st.text)}</p></div>`;
+        })
+        .join('');
+
+      stripEl.style.setProperty('--n', String(total));
+      rowsEl.innerHTML =
+        calc
+          .map((z, i) => {
+            const segs = runs((m) => {
+              const zm = mod(m + z.delta, 1440);
+              return zm >= WORK_START && zm < WORK_END;
+            })
+              .map((r) => `<span class="work" style="left:${(r[0] / 1440) * 100}%;width:${((r[1] - r[0]) / 1440) * 100}%"></span>`)
+              .join('');
+            return `<div class="srow" data-i="${i}"><span class="slabel">${esc(z.short)}</span><div class="track">${segs}</div></div>`;
+          })
+          .join('') +
+        `<div class="srow axis"><span class="slabel"></span><div class="track">${[0, 6, 12, 18, 24]
+          .map((h) => {
+            const tf = h === 0 ? '0' : h === 24 ? '-100%' : '-50%';
+            return `<span style="left:${(h / 24) * 100}%;transform:translateX(${tf})">${h}</span>`;
+          })
+          .join('')}</div></div>`;
+
+      const bestRuns = best >= 2 ? runs((m) => coverage[m] === best) : [];
+      ovlEl.innerHTML = bestRuns
+        .map((r) => `<span class="ovl" style="left:${(r[0] / 1440) * 100}%;width:${((r[1] - r[0]) / 1440) * 100}%"></span>`)
+        .join('');
+      nowEl.style.left = `${(nowMin / 1440) * 100}%`;
+
+      let message: string;
+      if (total === 1) message = L.same ?? '';
+      else if (best === total) message = (L.everyone ?? '').replace('{range}', rangeText(bestRuns));
+      else if (best >= 2) message = (L.most ?? '').replace('{n}', String(best)).replace('{m}', String(total)).replace('{range}', rangeText(bestRuns));
+      else message = (L.none ?? '').replace('{hours}', hoursText());
+      if (total > 1 && coverage[nowMin] === total) message = `${L.nowAll} ${message}`;
+      noteEl.textContent = message;
+      hintEl.textContent = (L.hint ?? '').replace('{hours}', hoursText());
+
+      h12Btn.setAttribute('aria-pressed', String(h12));
+      const full = extras.length >= MAX_EXTRA;
+      addBtn.disabled = full;
+      addBtn.title = full ? (L.maxReached ?? '') : '';
+      countEl.textContent = `${extras.length}/${MAX_EXTRA}`;
+      root.hidden = false;
+      renderScrub();
+    }
+
+    function renderScrub() {
+      if (scrub === null) {
+        scrubEl.hidden = true;
+        tipEl.hidden = true;
+        return;
+      }
+      const m = scrub;
+      scrubEl.hidden = false;
+      scrubEl.style.left = `${(m / 1440) * 100}%`;
+      stripEl.setAttribute('aria-valuenow', String(m));
+      stripEl.setAttribute('aria-valuetext', `${fmtMin(m)} ${L.yourTime}`);
+      const rows = calc
+        .map((z) => {
+          const raw = m + z.delta;
+          const zm = mod(raw, 1440);
+          const day = Math.floor(raw / 1440);
+          const tag = day < 0 ? ` (${L.dayMinus})` : day > 0 ? ` (${L.dayPlus})` : '';
+          const st = statusOf(zm);
+          return `<div class="tr"><span>${esc(z.short)}</span><span><strong>${fmtMin(zm)}</strong>${tag}</span></div>
+                  <div class="ts"><span class="dot ${st.cls}" aria-hidden="true"></span>${esc(st.text)}</div>`;
+        })
+        .join('');
+      tipEl.innerHTML = `<div class="th">${fmtMin(m)} ${esc(L.yourTime ?? '')}</div>${rows}`;
+      tipEl.hidden = false;
+      const stripRect = stripEl.getBoundingClientRect();
+      const layerRect = layerEl.getBoundingClientRect();
+      const x = layerRect.left - stripRect.left + (m / 1440) * layerRect.width;
+      const half = tipEl.offsetWidth / 2;
+      tipEl.style.left = `${Math.min(Math.max(x - half, 0), Math.max(0, stripRect.width - tipEl.offsetWidth))}px`;
+    }
+
+    function minuteFromPointer(e: PointerEvent): number {
+      const r = layerEl.getBoundingClientRect();
+      const frac = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+      return Math.round(frac * 1439);
+    }
+    stripEl.addEventListener('pointermove', (e) => {
+      scrub = minuteFromPointer(e);
+      renderScrub();
+    });
+    stripEl.addEventListener('pointerdown', (e) => {
+      scrub = minuteFromPointer(e);
+      renderScrub();
+    });
+    let hideTimer = 0;
+    stripEl.addEventListener('pointerleave', (e) => {
+      window.clearTimeout(hideTimer);
+      const hide = () => {
+        if (document.activeElement !== stripEl) {
+          scrub = null;
+          renderScrub();
+        }
+      };
+      if (e.pointerType === 'mouse') hide();
+      else hideTimer = window.setTimeout(hide, 2500);
+    });
+    stripEl.addEventListener('focus', () => {
+      if (scrub === null) {
+        const d = new Date();
+        scrub = d.getHours() * 60 + d.getMinutes();
+        renderScrub();
+      }
+    });
+    stripEl.addEventListener('blur', () => {
+      scrub = null;
+      renderScrub();
+    });
+    stripEl.addEventListener('keydown', (e) => {
+      const steps: Record<string, number> = { ArrowRight: 15, ArrowLeft: -15, ArrowUp: 15, ArrowDown: -15, PageUp: 60, PageDown: -60 };
+      const cur = scrub ?? 0;
+      let next: number | null = null;
+      if (e.key in steps) next = cur + (steps[e.key] ?? 0);
+      else if (e.key === 'Home') next = 0;
+      else if (e.key === 'End') next = 1439;
+      else if (e.key === 'Escape') {
+        scrub = null;
+        renderScrub();
+        return;
+      }
+      if (next === null) return;
+      e.preventDefault();
+      scrub = Math.min(1439, Math.max(0, next));
+      renderScrub();
+    });
+
+    const focusRow = (i: string | null) =>
+      rowsEl.querySelectorAll<HTMLElement>('.srow:not(.axis)').forEach((row) => row.classList.toggle('dim', i !== null && row.dataset.i !== i));
+    cardsEl.addEventListener('mouseover', (e) => {
+      const card = (e.target as Element).closest<HTMLElement>('.ccard');
+      focusRow(card?.dataset.i ?? null);
+    });
+    cardsEl.addEventListener('mouseleave', () => focusRow(null));
+    cardsEl.addEventListener('click', (e) => {
+      const btn = (e.target as Element).closest<HTMLElement>('[data-rm]');
+      if (!btn) return;
+      extras = extras.filter((tz) => tz !== btn.dataset.rm);
+      save(KEY_ZONES, extras);
+      render();
+    });
+    h12Btn.addEventListener('click', () => {
+      h12 = !h12;
+      save(KEY_H12, h12);
+      render();
+      if (popOpen) renderPicker();
+    });
+
+    // ---- Time zone picker (popover on desktop, bottom sheet on phones) ----
+    const sheetQuery = window.matchMedia('(max-width: 640px)');
+    const coarse = window.matchMedia('(pointer: coarse)');
+    let popOpen = false;
+    let results: Entry[] = [];
+    let active = -1;
+    const shown = () => zones().map((z) => canon(z.tz));
+
+    function search(query: string): Entry[] {
+      const tokens = norm(query).split(/\s+/).filter(Boolean);
+      if (!tokens.length) return POPULAR.map((tz) => byTz.get(tz)).filter((e): e is Entry => Boolean(e));
+      const scored: { e: Entry; s: number }[] = [];
+      for (const e of catalogue) {
+        let total = 0;
+        let ok = true;
+        const city = norm(e.city);
+        for (const t of tokens) {
+          let s = 0;
+          if (city === t) s = 6;
+          else if (city.startsWith(t)) s = 5;
+          else if (city.split(' ').some((w) => w.startsWith(t))) s = 4;
+          else if (city.includes(t)) s = 3;
+          else if (e.keys.split(' ').some((w) => w.startsWith(t))) s = 2;
+          else if (e.keys.includes(t)) s = 1;
+          if (!s) {
+            ok = false;
+            break;
+          }
+          total += s;
+        }
+        if (ok) scored.push({ e, s: total + (e.curated ? 0.5 : 0) });
+      }
+      scored.sort((a, b) => b.s - a.s || a.e.city.localeCompare(b.e.city));
+      return scored.slice(0, 40).map((x) => x.e);
+    }
+
+    function optionTimes(e: Entry, now: Date, offYou: number, nowMin: number) {
+      const off = offsetOf(e.tz, now);
+      const raw = nowMin + (off - offYou);
+      const day = Math.floor(raw / 1440);
+      const dayText = day < 0 ? L.yesterday : day > 0 ? L.tomorrow : L.today;
+      return { time: fmtMin(mod(raw, 1440)), meta: `${offsetLabel(off)} \u00b7 ${dayText}` };
+    }
+
+    function renderPicker() {
+      const query = qEl.value.trim();
+      results = search(query);
+      const taken = shown();
+      const now = new Date();
+      const offYou = offsetOf(yourTz, now);
+      const nowMin = now.getHours() * 60 + now.getMinutes();
+      groupEl.hidden = false;
+      groupEl.textContent = query
+        ? results.length === 1
+          ? (L.result1 ?? '')
+          : (L.results ?? '').replace('{n}', String(results.length))
+        : (L.popular ?? '');
+      emptyEl.hidden = results.length > 0;
+      emptyEl.textContent = (L.noMatch ?? '').replace('{q}', query);
+      if (!results.length) groupEl.hidden = true;
+
+      listEl.innerHTML = results
+        .map((e, i) => {
+          const disabled = taken.includes(canon(e.tz));
+          const t = optionTimes(e, now, offYou, nowMin);
+          return `<li class="opt" role="option" id="tzo-${i}" data-i="${i}" aria-selected="false"${disabled ? ' aria-disabled="true"' : ''}>
+            <span class="o-main"><span class="o-city">${esc(e.city)}</span><span class="o-sub">${esc(e.sub)}${disabled ? ` \u00b7 ${esc(L.shown ?? '')}` : ''}</span></span>
+            <span class="o-time">${t.time}<small>${esc(t.meta)}</small></span></li>`;
+        })
+        .join('');
+      footEl.textContent = (L.counter ?? '').replace('{n}', String(extras.length)).replace('{m}', String(MAX_EXTRA));
+      const first = results.findIndex((e) => !taken.includes(canon(e.tz)));
+      setActive(first);
+    }
+
+    function setActive(i: number) {
+      active = i;
+      listEl.querySelectorAll<HTMLElement>('.opt').forEach((li) => {
+        const on = Number(li.dataset.i) === i;
+        li.classList.toggle('active', on);
+        li.setAttribute('aria-selected', String(on));
+        if (on) li.scrollIntoView({ block: 'nearest' });
+      });
+      if (i >= 0) qEl.setAttribute('aria-activedescendant', `tzo-${i}`);
+      else qEl.removeAttribute('aria-activedescendant');
+    }
+    function move(dir: 1 | -1) {
+      const taken = shown();
+      let i = active;
+      for (let n = 0; n < results.length; n++) {
+        i = mod(i + dir, results.length);
+        const e = results[i];
+        if (e && !taken.includes(canon(e.tz))) {
+          setActive(i);
+          return;
+        }
+      }
+    }
+
+    function fitPopover() {
+      if (sheetQuery.matches) {
+        const vv = window.visualViewport;
+        if (vv) {
+          const keyboard = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+          pop.style.bottom = `${keyboard}px`;
+          pop.style.maxHeight = `${Math.round(vv.height * 0.86)}px`;
+        }
+        return;
+      }
+      pop.style.bottom = '';
+      pop.style.maxHeight = '';
+      const trigger = addBtn.getBoundingClientRect();
+      const below = window.innerHeight - trigger.bottom - 16;
+      const above = trigger.top - 16;
+      const top = below < 330 && above > below;
+      pop.setAttribute('data-place', top ? 'top' : 'bottom');
+      popBody.style.setProperty('--pop-max', `${Math.max(180, Math.min(340, (top ? above : below) - 110))}px`);
+      pop.style.left = 'auto';
+      pop.style.right = '0';
+      const r = pop.getBoundingClientRect();
+      if (r.left < 12) pop.style.right = `${-(12 - r.left)}px`;
+    }
+    const onViewport = () => {
+      if (popOpen) fitPopover();
+    };
+
+    function openPicker() {
+      if (popOpen || addBtn.disabled) return;
+      popOpen = true;
+      qEl.value = '';
+      renderPicker();
+      pop.setAttribute('data-open', 'true');
+      addBtn.setAttribute('aria-expanded', 'true');
+      if (sheetQuery.matches) {
+        sheetScrim.setAttribute('data-open', 'true');
+        document.documentElement.classList.add('sheet-open');
+      }
+      fitPopover();
+      window.visualViewport?.addEventListener('resize', onViewport);
+      window.addEventListener('resize', onViewport);
+      requestAnimationFrame(() => (coarse.matches ? pop : qEl).focus({ preventScroll: true }));
+    }
+    function closePicker(restore = true) {
+      if (!popOpen) return;
+      popOpen = false;
+      pop.setAttribute('data-open', 'false');
+      addBtn.setAttribute('aria-expanded', 'false');
+      sheetScrim.setAttribute('data-open', 'false');
+      document.documentElement.classList.remove('sheet-open');
+      pop.style.bottom = '';
+      pop.style.maxHeight = '';
+      window.visualViewport?.removeEventListener('resize', onViewport);
+      window.removeEventListener('resize', onViewport);
+      if (restore && !addBtn.disabled) addBtn.focus({ preventScroll: true });
+      else if (restore) h12Btn.focus({ preventScroll: true });
+    }
+    function choose(i: number) {
+      const e = results[i];
+      if (!e || shown().includes(canon(e.tz)) || extras.length >= MAX_EXTRA) return;
+      extras.push(e.tz);
+      save(KEY_ZONES, extras);
+      statusEl.textContent = (L.added ?? '').replace('{zone}', e.city);
+      render();
+      closePicker();
+    }
+
+    addBtn.addEventListener('click', () => (popOpen ? closePicker() : openPicker()));
+    popClose.addEventListener('click', () => closePicker());
+    sheetScrim.addEventListener('click', () => closePicker());
+    qEl.addEventListener('input', renderPicker);
+    qEl.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        move(1);
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        move(-1);
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        if (active >= 0) choose(active);
+      }
+    });
+    listEl.addEventListener('pointermove', (e) => {
+      const li = (e.target as Element).closest<HTMLElement>('.opt');
+      if (li && li.getAttribute('aria-disabled') !== 'true' && Number(li.dataset.i) !== active) {
+        active = Number(li.dataset.i);
+        listEl.querySelectorAll<HTMLElement>('.opt').forEach((x) => {
+          const on = x === li;
+          x.classList.toggle('active', on);
+          x.setAttribute('aria-selected', String(on));
+        });
+        qEl.setAttribute('aria-activedescendant', li.id);
+      }
+    });
+    listEl.addEventListener('click', (e) => {
+      const li = (e.target as Element).closest<HTMLElement>('.opt');
+      if (li && li.getAttribute('aria-disabled') !== 'true') choose(Number(li.dataset.i));
+    });
+    document.addEventListener('pointerdown', (e) => {
+      if (!popOpen || sheetQuery.matches) return;
+      const target = e.target as Node;
+      if (!pop.contains(target) && !addBtn.contains(target)) closePicker(false);
+    });
+    document.addEventListener('keydown', (e) => {
+      if (!popOpen) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closePicker();
+      } else if (e.key === 'Tab' && sheetQuery.matches) {
+        const items = [popClose, qEl];
+        const first = items[0];
+        const last = items[items.length - 1];
+        if (!first || !last) return;
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    });
+    sheetQuery.addEventListener('change', () => closePicker(false));
+
+    render();
+    window.setInterval(() => {
+      render();
+      if (popOpen) renderPicker();
+    }, 20000);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) render();
+    });
+  }
+</script>

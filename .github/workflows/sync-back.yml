@@ -1,0 +1,49 @@
+name: Sync main back
+
+# After a production release (or hotfix), main contains commits that staging and development do not.
+# This opens pull requests main -> staging and main -> development so the branches never drift apart.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  sync:
+    name: Open sync pull requests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [staging, development]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Open a pull request if ${{ matrix.target }} is behind main
+        env:
+          # A personal token (secret SYNC_TOKEN) lets CI run on the new pull request.
+          # Without it the pull request is created, but you must close and reopen it once to start CI.
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN || secrets.GITHUB_TOKEN }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main "$TARGET"
+          if git merge-base --is-ancestor origin/main "origin/$TARGET"; then
+            echo "$TARGET already contains main. Nothing to do."
+            exit 0
+          fi
+          existing="$(gh pr list --base "$TARGET" --head main --state open --json number --jq '.[0].number // empty')"
+          if [ -n "$existing" ]; then
+            echo "Sync pull request #$existing is already open."
+            exit 0
+          fi
+          url="$(gh pr create --base "$TARGET" --head main \
+            --title "chore: sync main into $TARGET" \
+            --body "Automatic back-merge after a production release or hotfix, so \`$TARGET\` keeps every change that is live. Merge with **Create a merge commit** (not squash).")"
+          echo "Opened $url"
+          gh pr merge "$url" --auto --merge || echo "Auto-merge is not enabled for this repository; merge it by hand."

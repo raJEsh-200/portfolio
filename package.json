@@ -1,0 +1,27 @@
+{
+  "name": "rajesh-ghosh-portfolio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "check": "astro check",
+    "build": "astro build",
+    "preview": "astro preview",
+    "launch-check": "node scripts/launch-check.mjs",
+    "build:ci": "astro build && node scripts/write-version.mjs",
+    "verify": "node scripts/verify-build.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@astrojs/check": "^0.9.12",
+    "@astrojs/sitemap": "^3.7.8",
+    "@fontsource-variable/figtree": "^5.3.1",
+    "@fontsource-variable/space-grotesk": "^5.3.1",
+    "astro": "^7.5.1",
+    "typescript": "^5.9.3",
+    "zod": "^4.6.7"
+  }
+}
