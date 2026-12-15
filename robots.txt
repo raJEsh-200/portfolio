@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+Disallow: /portfolio/staging/
+
+Sitemap: https://rajesh-200.github.io/portfolio/sitemap-index.xml
