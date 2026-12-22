@@ -131,7 +131,7 @@ jobs:
       PAGE_URL: ${{ needs.build.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: site-${{ inputs.environment }}
           path: dist
