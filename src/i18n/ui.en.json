@@ -34,6 +34,11 @@
   "cvShort": "CV",
   "sectionsLabel": "Sections",
   "clocks": {
+    "visitor": "Your time",
+    "visitorLabel": "{visitor} · {city}",
+    "openLabel": "Compare availability across time zones",
+    "closeLabel": "Hide availability comparison",
+    "openDescription": "Want to find a good time to connect? Compare local times and typical working hours. This is a guide, not a live availability status.",
     "title": "Time zones",
     "you": "You",
     "ist": "IST",

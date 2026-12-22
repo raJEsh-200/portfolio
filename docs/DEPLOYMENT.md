@@ -436,6 +436,8 @@ Once, before you need it: deploy an older commit to **staging** with the manual 
 | `scripts/verify-build.mjs` | Smoke tests on the built site. |
 | `scripts/write-version.mjs` | Writes `version.json` into the build. |
 | `scripts/launch-check.mjs` | Reports launch blockers (CV, contact link). Enforced for production. |
+| `scripts/add-csp.mjs` | Adds the Content-Security-Policy to staging and production pages (section 9.1). |
+| `src/components/Guard.astro` | Production-only DevTools deterrent (section 9.1). |
 
 ### 8.2 CI jobs
 
@@ -453,8 +455,8 @@ Once, before you need it: deploy an older commit to **staging** with the manual 
 2. Work out the site URL and base path from the repository name. Staging gets `/staging/` appended.
 3. Production only: refuse any commit that is not on `main`.
 4. `npm ci`, `npm run check`.
-5. `npm run build:ci` with `PUBLIC_SITE_ENV`, `SITE_URL`, `SITE_BASE`, `PUBLIC_CONTACT_EMAIL`, `DEPLOY_SHA`.
-6. `npm run verify`: exactly one `<h1>`, valid structured data, correct canonical URL, every local link exists, staging has `noindex` and no sitemap, production has a sitemap and no `noindex`, `version.json` matches the environment.
+5. `npm run build:ci` with `PUBLIC_SITE_ENV`, `SITE_URL`, `SITE_BASE`, `PUBLIC_CONTACT_EMAIL`, `DEPLOY_SHA`. This builds the site, adds the Content-Security-Policy (staging and production), and writes `version.json`.
+6. `npm run verify`: exactly one `<h1>`, valid structured data, correct canonical URL, every local link exists, staging has `noindex` and no sitemap, production has a sitemap and no `noindex`, `version.json` matches the environment, every inline script is covered by the policy, and the DevTools guard is present on production only.
 7. Production only: launch gate.
 8. Upload the finished build as an artifact (kept 30 days).
 
@@ -517,6 +519,29 @@ PUBLIC_SITE_ENV=staging SITE_URL=http://localhost:4321 SITE_BASE=/staging/ npx a
 - **`SYNC_TOKEN`, if you create it,** should be fine-grained, limited to this repository, and set to expire.
 - Keep the admin bypass on the branch ruleset for real emergencies only.
 
+### 9.1 Browser hardening on production
+
+**Source cannot be hidden from visitors.** A public website has to send its HTML, CSS and JavaScript to each visitor. Nothing a page does can stop the browser menu (*More tools > Developer tools*), a `view-source:` address, turning JavaScript off, or tools such as `curl`. The production guard below only discourages a few casual keyboard and context-menu actions. Treat every published file as public; keep secrets and private data off the site.
+
+What the pipeline adds on top:
+
+| Protection | Where | What it does |
+|---|---|---|
+| **Content-Security-Policy** | staging and production | A meta-delivered policy limits resource origins and allows inline scripts only when their SHA-256 hash was recorded at build time. Same-origin external scripts are allowed, so this does not reject every possible injected script. Images, fonts, styles and connections to other websites are restricted by the listed directives. |
+| **No source maps** | all builds | The build publishes minified code and no `.map` files. |
+| **Build verification** | CI and deploys | The deploy fails if any built page lacks the policy, if `script-src` allows `unsafe-inline` or `unsafe-eval`, if an inline script is not covered by a hash, if the guard appears outside production, or if source maps are published. |
+| **DevTools deterrent** | production only | Blocks right-click (except in text fields) and the shortcuts F12, Ctrl+Shift+I, J, C and K, Ctrl+U, and Cmd+Option+I, J, C and U. Text selection, copying, the keyboard and screen readers keep working. It never loops `debugger`, which can freeze visitors' browsers. |
+
+The policy is delivered through a `<meta>` tag because GitHub Pages does not provide configurable response headers through this setup. Meta policies do not support every CSP directive; this setup cannot use directives such as `frame-ancestors`. The policy is defense in depth, not a way to conceal code.
+
+The guard is a **deterrent, not security**: it stops casual attempts and nothing more. It exists on production only, so staging and local runs stay fully inspectable for your own debugging.
+
+**To debug something that only happens in production:** reproduce it on the staging site (same code and policy, no deterrent) or locally with `npm run dev`.
+
+**To add an external script, font, image or API:** the policy will block it until you allow it. Add the host to `POLICY` in `scripts/add-csp.mjs` (for example `script-src 'self' https://example.com`), then check staging first. Allowing an external script is a security decision; prefer self-hosting files.
+
+Pages are served with `style-src 'unsafe-inline'` because the site sets a few inline styles (bars, positions). That is a deliberate trade-off: inline styles cannot run code.
+
 ---
 
 ## 10. Troubleshooting
@@ -537,6 +562,9 @@ PUBLIC_SITE_ENV=staging SITE_URL=http://localhost:4321 SITE_BASE=/staging/ npx a
 | Staging page loads without styles | Built with the wrong `SITE_BASE` | Rebuild with `SITE_BASE=/staging/`; the workflow does this |
 | Site served at `/<repo>/` instead of the domain root | The repository is not named `<username>.github.io` | Rename it, or accept the project-site address (the workflows handle both) |
 | Custom domain disappears after a deploy | `CNAME` was removed from `gh-pages` | Re-add the domain in *Settings > Pages*; the script preserves `CNAME` afterwards |
+| Something works locally but not on staging/production, console says `Refused to ... Content Security Policy` | The policy blocks a resource that is not part of the site | Self-host it, or add its host to `POLICY` in `scripts/add-csp.mjs` and test on staging |
+| `Build verification failed: an inline script is not covered by the policy` | `add-csp.mjs` did not run, or the HTML changed after it | Build with `npm run build:ci` (not `npm run build`) |
+| Cannot open DevTools on the live site | The production-only deterrent is working | Use the staging site or `npm run dev`, or the browser menu |
 | `npm ci` fails: lock file out of date | `package.json` changed without `package-lock.json` | Run `npm install` locally and commit the lock file |
 
 ---

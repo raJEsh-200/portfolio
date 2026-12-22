@@ -4,6 +4,7 @@ import '@fontsource-variable/space-grotesk';
 import '../styles/global.css';
 import { ENABLED_LOCALES, HTML_LANG, localePath, type Locale } from '../i18n/config';
 import { IS_PRODUCTION, withBase } from '../lib/env';
+import Guard from '../components/Guard.astro';
 
 interface Props {
   locale: Locale;
@@ -46,7 +47,8 @@ const ld = JSON.stringify(jsonLd).replace(/</g, '\\u003c');
       } catch (e) {}
     </script>
   </head>
-  <body>
+  <body data-guard={IS_PRODUCTION ? 'on' : undefined}>
     <slot />
+    {IS_PRODUCTION && <Guard />}
   </body>
 </html>
