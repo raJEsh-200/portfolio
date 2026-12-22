@@ -1,5 +1,5 @@
 ---
-import { ui } from '../lib/data';
+import { profile, ui } from '../lib/data';
 import type { Locale } from '../i18n/config';
 
 interface Props { locale: Locale }
@@ -7,9 +7,18 @@ const { locale } = Astro.props;
 const c = ui(locale).clocks;
 ---
 
-<!-- Secondary, optional element in the footer. Hidden until its script runs, so it
-     never takes space without JavaScript. -->
-<section class="clocks" data-clocks hidden aria-labelledby="clocks-title" data-i18n={JSON.stringify(c)}>
+<!-- Optional availability helper. Closed by default so it stays out of the portfolio's way. -->
+<details class="clock-disclosure">
+  <summary><span class="clock-summary-closed">{c.openLabel}</span><span class="clock-summary-open">{c.closeLabel}</span></summary>
+  <p class="clock-intro">{c.openDescription}</p>
+<section
+  class="clocks"
+  data-clocks
+  hidden
+  aria-labelledby="clocks-title"
+  data-i18n={JSON.stringify(c)}
+  data-owner-zone={JSON.stringify({ tz: 'Asia/Kolkata', label: `${profile.name} · IST (India)`, short: `${profile.name} · IST` })}
+>
   <div class="clocks-head">
     <h2 class="clocks-title" id="clocks-title">{c.title}</h2>
     <div class="clocks-tools">
@@ -89,10 +98,12 @@ const c = ui(locale).clocks;
   <p class="sr" aria-live="polite" data-status></p>
   <div class="sheet-scrim" data-sheet-scrim data-open="false"></div>
 </section>
+</details>
 
 <script>
   type Labels = Record<string, string>;
   interface Zone { tz: string; label: string; short: string; removable: boolean }
+  interface OwnerZone { tz: string; label: string; short: string }
   interface Calc extends Zone { delta: number; offset: number }
   interface Entry { tz: string; city: string; sub: string; keys: string; curated: boolean }
 
@@ -107,6 +118,7 @@ const c = ui(locale).clocks;
 
   function init(root: HTMLElement) {
     const L: Labels = JSON.parse(root.dataset.i18n ?? '{}');
+    const ownerZone: OwnerZone = JSON.parse(root.dataset.ownerZone ?? '{}');
     const cardsEl = must<HTMLElement>(root, '[data-cards]');
     const stripEl = must<HTMLElement>(root, '[data-strip]');
     const rowsEl = must<HTMLElement>(root, '[data-rows]');
@@ -199,6 +211,10 @@ const c = ui(locale).clocks;
     const mod = (n: number, m: number) => ((n % m) + m) % m;
     const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
     const norm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/_/g, ' ').toLowerCase();
+    const minutesAt = (tz: string, date: Date) => {
+      const parts = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', hour: 'numeric', minute: 'numeric' }).formatToParts(date);
+      return Number(parts.find((p) => p.type === 'hour')?.value) * 60 + Number(parts.find((p) => p.type === 'minute')?.value);
+    };
 
     function validTz(tz: string): boolean {
       try {
@@ -271,8 +287,10 @@ const c = ui(locale).clocks;
     const entryFor = (tz: string): Entry =>
       byTz.get(tz) ?? { tz, city: cityOf(tz), sub: '', curated: false, keys: norm(cityOf(tz)) };
 
-    const yourTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-    let extras = readJson<string[]>(KEY_ZONES, []).filter(validTz).slice(0, MAX_EXTRA);
+    const visitorTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    let extras = readJson<string[]>(KEY_ZONES, [])
+      .filter((tz) => validTz(tz) && canon(tz) !== canon(ownerZone.tz) && canon(tz) !== canon(visitorTz))
+      .slice(0, MAX_EXTRA);
     let h12 = readJson<boolean>(KEY_H12, false);
     let scrub: number | null = null;
     let calc: Calc[] = [];
@@ -325,16 +343,20 @@ const c = ui(locale).clocks;
     }
 
     function zones(): Zone[] {
-      const youIsIst = canon(yourTz) === 'Asia/Kolkata';
       const list: Zone[] = [
         {
-          tz: yourTz,
-          label: `${L.you} \u00b7 ${youIsIst ? L.ist : cityOf(yourTz)}`,
-          short: L.you ?? 'You',
+          tz: ownerZone.tz,
+          label: ownerZone.label,
+          short: ownerZone.short,
+          removable: false,
+        },
+        {
+          tz: visitorTz,
+          label: (L.visitorLabel ?? '{visitor} · {city}').replace('{visitor}', L.visitor ?? 'Visitor').replace('{city}', cityOf(visitorTz)),
+          short: L.visitor ?? 'Your time',
           removable: false,
         },
       ];
-      if (!youIsIst) list.push({ tz: 'Asia/Kolkata', label: L.istLong ?? 'IST', short: L.ist ?? 'IST', removable: false });
       extras.forEach((tz) => {
         if (list.some((z) => canon(z.tz) === canon(tz))) return;
         const e = entryFor(tz);
@@ -345,8 +367,8 @@ const c = ui(locale).clocks;
 
     function render() {
       const now = new Date();
-      const offYou = offsetOf(yourTz, now);
-      const nowMin = now.getHours() * 60 + now.getMinutes();
+      const offYou = offsetOf(visitorTz, now);
+      const nowMin = minutesAt(visitorTz, now);
       calc = zones().map((z) => {
         const offset = offsetOf(z.tz, now);
         return { ...z, offset, delta: offset - offYou };
@@ -579,8 +601,8 @@ const c = ui(locale).clocks;
       results = search(query);
       const taken = shown();
       const now = new Date();
-      const offYou = offsetOf(yourTz, now);
-      const nowMin = now.getHours() * 60 + now.getMinutes();
+      const offYou = offsetOf(visitorTz, now);
+      const nowMin = minutesAt(visitorTz, now);
       groupEl.hidden = false;
       groupEl.textContent = query
         ? results.length === 1

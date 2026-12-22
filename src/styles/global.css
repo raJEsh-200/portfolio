@@ -259,7 +259,11 @@ main > .s:nth-of-type(odd) {
 .fab svg { width: 20px; height: 20px; flex: none; }
 .fab-cv { padding: 0 20px; background: var(--accent); color: var(--on-accent); border: 2px solid var(--accent); }
 .fab-cv:hover { text-decoration: none; filter: brightness(1.08); }
-.fab-top { background: var(--bg); color: var(--text); border: 1px solid var(--line); }
+.fab-top {
+  position: fixed; left: max(16px, env(safe-area-inset-left)); bottom: calc(16px + env(safe-area-inset-bottom));
+  background: var(--bg); color: var(--text); border: 1px solid var(--line);
+}
+.envbadge ~ .fabs .fab-top { bottom: calc(72px + env(safe-area-inset-bottom)); }
 .fab-top:hover { border-color: var(--accent); }
 
 @media (max-width: 700px) {
@@ -333,6 +337,13 @@ main > .s:nth-of-type(odd) {
 
 /* Time zones (secondary, in the footer) */
 .clocks { display: flex; flex-direction: column; gap: 16px; margin-bottom: 28px; padding: 20px; border: 1px solid var(--line); border-radius: 16px; background: var(--bg-alt); }
+.clock-disclosure { margin: 18px 0 22px; }
+.clock-disclosure > summary { display: inline-flex; align-items: center; min-height: 38px; padding: 0 12px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: 13px; font-weight: 500; cursor: pointer; list-style-position: inside; }
+.clock-disclosure > summary:hover { color: var(--text); border-color: var(--muted); }
+.clock-disclosure > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.clock-summary-open, .clock-disclosure[open] .clock-summary-closed { display: none; }
+.clock-disclosure[open] .clock-summary-open { display: inline; }
+.clock-intro { max-width: 62ch; margin: 10px 0 12px; color: var(--muted); font-size: 13px; }
 .clocks[hidden] { display: none; }
 .clocks-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
 .clocks-title { font-size: 20px; }

@@ -20,9 +20,10 @@ A fast, accessible personal site built with [Astro](https://astro.build) and Typ
 8. [Branching in one minute](#branching-in-one-minute)
 9. [Rollback in one minute](#rollback-in-one-minute)
 10. [Design, accessibility and privacy](#design-accessibility-and-privacy)
-11. [Languages](#languages)
-12. [Launch checklist](#launch-checklist)
-13. [Troubleshooting](#troubleshooting)
+11. [Security and hardening](#security-and-hardening)
+12. [Languages](#languages)
+13. [Launch checklist](#launch-checklist)
+14. [Troubleshooting](#troubleshooting)
 
 ---
 
@@ -35,6 +36,7 @@ A fast, accessible personal site built with [Astro](https://astro.build) and Typ
 - **Time zones card** (footer): the visitor's time next to IST, with up to two more zones chosen from a searchable picker (popover on desktop, bottom sheet on phones). Hover or use the arrow keys on the bars to compare any time of day; a dashed box marks the best shared working hours. 12/24-hour toggle, which also changes the "working hours" wording.
 - **SEO:** page title and description, canonical URL, Open Graph tags, structured data (`Person`), sitemap and `robots.txt` (production only).
 - **No cookies, no analytics, no third-party requests.** Fonts are self-hosted.
+- **Browser hardening:** a strict Content-Security-Policy on staging and production, no source maps, and a light production-only DevTools deterrent. See [Security and hardening](#security-and-hardening) for what this does and does not do.
 
 ## Quick start
 
@@ -83,12 +85,12 @@ src/
   i18n/            config.ts (languages on or off), ui.en.json (labels)
   lib/             schema.ts (content rules), data.ts (loader), env.ts (environment, base path)
   components/      Page.astro (all sections), SiteScripts.astro (menu, theme, scroll, buttons),
-                   TwoClocks.astro (time zones card)
+                   TwoClocks.astro (time zones card), Guard.astro (production-only DevTools deterrent)
   layouts/         Layout.astro (head, SEO, theme bootstrap)
   pages/           index.astro, [lang]/index.astro, robots.txt.ts
   styles/          global.css (design tokens and all styles)
 public/            cv/, favicon.svg
-scripts/           launch-check.mjs, write-version.mjs, verify-build.mjs, publish-to-pages-branch.sh
+scripts/           launch-check.mjs, write-version.mjs, add-csp.mjs, verify-build.mjs, publish-to-pages-branch.sh
 docs/              DEPLOYMENT.md
 .github/           workflows/, dependabot.yml, pull request templates
 ```
@@ -100,8 +102,8 @@ docs/              DEPLOYMENT.md
 | `npm run dev` | Local preview with live reload |
 | `npm run check` | Type check and content validation |
 | `npm run build` | Build to `dist/` |
-| `npm run build:ci` | Build plus `dist/version.json` (what CI runs) |
-| `npm run verify` | Smoke tests on `dist/` (title, one `<h1>`, structured data, canonical URL, links exist, noindex rules) |
+| `npm run build:ci` | Build, add the Content-Security-Policy (staging and production), write `dist/version.json` (what CI runs) |
+| `npm run verify` | Smoke tests on `dist/` (title, one `<h1>`, structured data, canonical URL, links exist, noindex rules, policy and guard checks) |
 | `npm run launch-check` | Lists launch blockers (CV, contact link) and optional gaps |
 | `npm run preview` | Serve `dist/` locally (needs the same env vars as the build, see below) |
 
@@ -109,7 +111,7 @@ docs/              DEPLOYMENT.md
 
 | Variable | Where it comes from | Meaning |
 |---|---|---|
-| `PUBLIC_SITE_ENV` | workflows (`.env` locally) | `production`, `staging` or `development`. Non-production builds get `noindex`, a visible badge and a blocking `robots.txt`; only production publishes a sitemap. |
+| `PUBLIC_SITE_ENV` | workflows (`.env` locally) | `production`, `staging` or `development`. Non-production builds get `noindex`, a visible badge and a blocking `robots.txt`; only production publishes a sitemap and includes the DevTools deterrent. Staging and production get the Content-Security-Policy. |
 | `SITE_URL` | workflows | `https://<username>.github.io` |
 | `SITE_BASE` | workflows | `/` for production, `/staging/` for staging |
 | `PUBLIC_CONTACT_EMAIL` | repository variable | The public email. It is on the page, so treat it as public. |
@@ -166,6 +168,18 @@ If that is not possible, revert the last commit on the `gh-pages` branch for an 
 - **Accessibility target: WCAG 2.2 AA.** Semantic landmarks, skip link, visible focus, 44px touch targets, `aria-current` on the active section, `aria-expanded` on the menu, listbox/combobox pattern in the time zone picker, a slider pattern on the time bars, and `prefers-reduced-motion` support.
 - **Privacy:** no cookies, no analytics, no third-party requests. The time zone card reads the visitor's time zone locally in their browser and sends nothing. The browser stores only three optional preferences in `localStorage`: `theme`, `portfolio.clock.zones` and `portfolio.clock.h12`.
 - **Environment badge:** staging and development builds show a small "build, not the live site" badge so they cannot be mistaken for production.
+
+## Security and hardening
+
+A public website must send its HTML, CSS and JavaScript to each visitor. **It is not possible to prevent visitors from viewing or downloading the site's source**, including on production. The browser menu, `view-source:` and tools like `curl` always work. The site holds no secrets, and the only contact detail on it is one you chose to publish.
+
+What is in place:
+
+- **Content-Security-Policy** (staging and production): limits resource origins and requires recorded hashes for inline scripts. Same-origin external scripts are allowed. This reduces some injection risks but does not hide source or block every injected script. Added by `scripts/add-csp.mjs`, checked across built HTML pages by `npm run verify`.
+- **No source maps**, minified code.
+- **DevTools deterrent** (production only, `src/components/Guard.astro`): blocks right-click (except in text fields) and F12, Ctrl+Shift+I/J/C/K, Ctrl+U, Cmd+Option+I/J/C/U. It keeps text selection, copying, keyboard and screen-reader use working and never loops `debugger`. It stops casual attempts only.
+- **Debugging production issues:** use the staging site or `npm run dev`; neither has the deterrent.
+- **Adding an external script, font or image host:** allow it in `POLICY` inside `scripts/add-csp.mjs`, then test on staging. More detail in [docs/DEPLOYMENT.md, section 9.1](docs/DEPLOYMENT.md#91-browser-hardening-on-production).
 
 ## Languages
 
