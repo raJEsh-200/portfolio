@@ -35,7 +35,7 @@ jobs:
       short_sha: ${{ steps.meta.outputs.short_sha }}
       page_url: ${{ steps.meta.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
           fetch-depth: 0
@@ -130,7 +130,7 @@ jobs:
       SHORT_SHA: ${{ needs.build.outputs.short_sha }}
       PAGE_URL: ${{ needs.build.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v4
         with:
           name: site-${{ inputs.environment }}
