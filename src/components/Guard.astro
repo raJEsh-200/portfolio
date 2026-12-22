@@ -1,0 +1,36 @@
+---
+// Production only (see Layout.astro). A deterrent, not security: it stops casual attempts to open
+// DevTools or view source from the keyboard or the right-click menu. Anyone determined can still
+// use the browser menu or other tools, because a web page cannot control the browser it runs in.
+// It deliberately keeps selection, the keyboard, screen readers and form fields working, and it
+// never loops `debugger`, which can freeze pages. To debug the live site's code, use the staging build.
+---
+
+<script>
+  const editable = (target: EventTarget | null) =>
+    target instanceof Element && target.closest('input, textarea, select, [contenteditable="true"]') !== null;
+
+  document.addEventListener('contextmenu', (e) => {
+    if (!editable(e.target)) e.preventDefault();
+  });
+
+  document.addEventListener(
+    'keydown',
+    (e) => {
+      const letter = (...codes: string[]) => codes.includes(e.code);
+      const blocked =
+        e.code === 'F12' ||
+        // Windows and Linux: Inspect, Console, Element picker, Firefox console
+        (e.ctrlKey && e.shiftKey && letter('KeyI', 'KeyJ', 'KeyC', 'KeyK')) ||
+        // macOS: Inspect, Console, Element picker, View source
+        (e.metaKey && e.altKey && letter('KeyI', 'KeyJ', 'KeyC', 'KeyU')) ||
+        // View source
+        (e.ctrlKey && !e.shiftKey && letter('KeyU'));
+      if (blocked) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    },
+    true,
+  );
+</script>
